@@ -2,6 +2,7 @@ package app.swinglogo;
 
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import java.io.File;
 import android.graphics.*;
 import android.service.wallpaper.WallpaperService;
 import android.view.Choreographer;
@@ -21,7 +22,8 @@ public class SwingWallpaper extends WallpaperService {
             line = new Paint(Paint.ANTI_ALIAS_FLAG), pic = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG),
             atop = new Paint(Paint.FILTER_BITMAP_FLAG);
         final Path path = new Path();
-        Bitmap logo, side;
+        Bitmap logo, side, photo;
+        String photoKey = "";
         int W, H, still;
         float S, artH, ox, oy;
         long last;
@@ -58,8 +60,9 @@ public class SwingWallpaper extends WallpaperService {
         void dress() { // load the look for light or dark mode
             dark = night();
             artH = S * LH / LW;
+            loadPhoto();
             String o = prefs.getString("outline", "auto");
-            ink = dark ? Color.WHITE : Color.BLACK;
+            ink = (photo != null ? photoIsDark : dark) ? Color.WHITE : Color.BLACK;
             if (!o.equals("auto")) try { ink = Color.parseColor(o); } catch (IllegalArgumentException ignored) { }
             boolean darkInk = .3f * Color.red(ink) + .59f * Color.green(ink) + .11f * Color.blue(ink) < 64;
             Bitmap base = drawLogo(Math.max(1, Math.round(S)), Math.max(1, Math.round(artH)), ink);
@@ -80,6 +83,39 @@ public class SwingWallpaper extends WallpaperService {
             int[] c = dark ? new int[]{0xFF332D38, 0xFF1B1720, 0xFF0C0A0F} : new int[]{0xFFFFFFFF, 0xFFF4F2F6, 0xFFD8D4DE};
             glow.setShader(new RadialGradient(W / 2f, H * .42f, (float) Math.hypot(W, H) * .62f, c,
                 new float[]{0, .5f, 1}, Shader.TileMode.CLAMP));
+        }
+        boolean photoIsDark;
+        // your own wallpaper photo, cropped to fill the screen; the logo hangs on top of it
+        void loadPhoto() {
+            long stamp = prefs.getLong("bg", 0);
+            File f = new File(getFilesDir(), "background.jpg");
+            String key = stamp + "x" + W + "x" + H;
+            if (stamp == 0 || !f.exists()) { photo = null; photoKey = ""; return; }
+            if (key.equals(photoKey) && photo != null) return;
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getPath(), o);
+            if (o.outWidth <= 0) { photo = null; return; }
+            int sample = 1;
+            while (o.outWidth / (sample * 2) >= W && o.outHeight / (sample * 2) >= H) sample *= 2;
+            o = new BitmapFactory.Options();
+            o.inSampleSize = sample;
+            Bitmap src = BitmapFactory.decodeFile(f.getPath(), o);
+            if (src == null) { photo = null; return; }
+            float k = Math.max((float) W / src.getWidth(), (float) H / src.getHeight());
+            float cw = W / k, ch = H / k, cx = (src.getWidth() - cw) / 2, cy = (src.getHeight() - ch) / 2;
+            photo = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+            new Canvas(photo).drawBitmap(src, new Rect(Math.round(cx), Math.round(cy), Math.round(cx + cw), Math.round(cy + ch)),
+                new Rect(0, 0, W, H), new Paint(Paint.FILTER_BITMAP_FLAG));
+            src.recycle();
+            Bitmap tiny = Bitmap.createScaledBitmap(photo, 12, 12, true); // is the photo mostly dark? then a white outline reads best
+            long sum = 0;
+            for (int y = 0; y < 12; y++) for (int x = 0; x < 12; x++) {
+                int c = tiny.getPixel(x, y);
+                sum += (Color.red(c) * 3 + Color.green(c) * 6 + Color.blue(c)) / 10;
+            }
+            photoIsDark = sum / 144 < 128;
+            photoKey = key;
         }
         static final float LW = 1973, LH = 1123;
         // the logo, drawn from its shapes: outline in the ink colour, purple and orange drops
@@ -140,8 +176,8 @@ public class SwingWallpaper extends WallpaperService {
             c.drawPath(path, line);
         }
         void render(Canvas c) {
-            c.drawRect(0, 0, W, H, wall);
-            c.drawRect(0, 0, W, H, glow);
+            if (photo != null) c.drawBitmap(photo, 0, 0, null);
+            else { c.drawRect(0, 0, W, H, wall); c.drawRect(0, 0, W, H, glow); }
             float r = S * .034f, deg = (float) Math.toDegrees(p.angle);
             band(c, 0, 0, 0xFFF7941D);
             line.setStrokeWidth(line.getStrokeWidth() * .3f);

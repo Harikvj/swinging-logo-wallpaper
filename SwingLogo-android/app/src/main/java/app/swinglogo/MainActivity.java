@@ -6,6 +6,8 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -16,6 +18,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -26,6 +31,8 @@ public class MainActivity extends Activity {
     SharedPreferences prefs;
     float dp;
     final List<View> swatches = new ArrayList<>();
+    TextView bgState;
+    static final int PICK = 7;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -40,6 +47,27 @@ public class MainActivity extends Activity {
         TextView hint = text("Changes show on the wallpaper straight away.", 15, false);
         hint.setPadding(0, px(4), 0, px(20));
         col.addView(hint);
+
+        col.addView(text("Background", 17, true));
+        bgState = text("", 15, false);
+        bgState.setPadding(0, px(4), 0, px(8));
+        col.addView(bgState);
+        LinearLayout bgRow = new LinearLayout(this);
+        bgRow.setPadding(0, 0, 0, px(24));
+        Button pick = new Button(this);
+        pick.setText("Choose photo");
+        pick.setOnClickListener(x -> {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+            try { startActivityForResult(Intent.createChooser(i, "Choose your wallpaper photo"), PICK); }
+            catch (ActivityNotFoundException e) { bgState.setText("No photo picker found on this tablet."); }
+        });
+        bgRow.addView(pick);
+        Button plain = new Button(this);
+        plain.setText("Use plain");
+        plain.setOnClickListener(x -> { prefs.edit().putLong("bg", 0).apply(); showBg(); });
+        bgRow.addView(plain);
+        col.addView(bgRow);
+        showBg();
 
         col.addView(slider("Logo size", "size", 20, 70, 46));
         col.addView(slider("Rope length", "rope", 20, 70, 50));
@@ -72,6 +100,42 @@ public class MainActivity extends Activity {
     }
 
     int px(float v) { return Math.round(v * dp); }
+
+    void showBg() {
+        bgState.setText(prefs.getLong("bg", 0) != 0 ? "Your photo, with the logo hanging on top."
+            : "Plain light or dark. Choose your usual wallpaper photo to put the logo on it.");
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK || res != RESULT_OK || data == null || data.getData() == null) return;
+        bgState.setText("Loading photo...");
+        android.net.Uri uri = data.getData();
+        new Thread(() -> { // copy a screen-sized version into the app, so it keeps working
+            String msg;
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                try (InputStream in = getContentResolver().openInputStream(uri)) { BitmapFactory.decodeStream(in, null, o); }
+                int sample = 1;
+                while (Math.max(o.outWidth, o.outHeight) / (sample * 2) >= 2560) sample *= 2;
+                o = new BitmapFactory.Options();
+                o.inSampleSize = sample;
+                Bitmap b;
+                try (InputStream in = getContentResolver().openInputStream(uri)) { b = BitmapFactory.decodeStream(in, null, o); }
+                if (b == null) throw new Exception("not an image");
+                try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), "background.jpg"))) {
+                    b.compress(Bitmap.CompressFormat.JPEG, 92, out);
+                }
+                prefs.edit().putLong("bg", System.currentTimeMillis()).apply();
+                msg = null;
+            } catch (Exception e) {
+                msg = "Couldn't use that photo. Try another one.";
+            }
+            String m = msg;
+            runOnUiThread(() -> { if (m != null) bgState.setText(m); else showBg(); });
+        }).start();
+    }
 
     TextView text(String s, float size, boolean bold) {
         TextView t = new TextView(this);
