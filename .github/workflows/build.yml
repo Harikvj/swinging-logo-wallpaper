@@ -16,7 +16,7 @@ jobs:
       - name: Build
         run: gradle assembleDebug --no-daemon
       - name: Rename
-        run: cp app/build/outputs/apk/debug/app-debug.apk SwingingLogo.apk
+        run: cp SwingLogo-android/app/build/outputs/apk/debug/app-debug.apk SwingingLogo.apk
       - uses: actions/upload-artifact@v4
         with: { name: SwingingLogo-apk, path: SwingingLogo.apk }
       - name: Publish release
